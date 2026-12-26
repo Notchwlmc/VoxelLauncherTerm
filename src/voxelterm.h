@@ -1,5 +1,5 @@
-#ifndef MCLOT_H
-#define MCLOT_H
+#ifndef VOXELTERM_H
+#define VOXELTERM_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -12,9 +12,14 @@
   #define CLASSPATH_SEP ":"
 #endif
 
-#define MCLOT_DIR_NAME ".mclot"
-#define MCLOT_VERSION  "0.5.1"
+#define VOXELTERM_DIR_NAME ".voxelterm"
+#define VOXELTERM_VERSION  "0.7.0"
 #define MANIFEST_URL "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
+
+#define HTTP_TYPE_META   0
+#define HTTP_TYPE_LIB    1
+#define HTTP_TYPE_ASSET  2
+#define HTTP_TYPE_CLIENT 3
 
 typedef struct {
     char id[64];
@@ -44,6 +49,13 @@ typedef struct {
 } VersionDetail;
 
 typedef struct {
+    char access_token[4096];
+    char username[64];
+    char uuid[64];
+    char refresh_token[4096];
+} AuthResult;
+
+typedef struct {
     char game_dir[1024];
     char java_path[512];
     char username[64];
@@ -67,8 +79,10 @@ typedef struct {
     int  login_method;
     int  ip_protocol;
 
-    bool online;
-    char access_token[4096];
+    bool owner_verified;
+    char mc_access_token[4096];
+    char mc_uuid[64];
+    char mc_username[64];
 } Config;
 
 extern Config g_config;
@@ -80,6 +94,9 @@ int   http_download_file(const char *url, const char *dest_path);
 char *http_post(const char *url, const char *body,
                 const char *content_type, int *out_status);
 char *http_get_with_auth(const char *url, const char *bearer, int *out_status);
+int   http_build_url_candidates(const char *url, char cands[][2048], int max_cands);
+int   http_detect_type(const char *url);
+int   http_benchmark_type(int type, const char *sample_url);
 
 int   manifest_fetch(VersionEntry **out, int *count);
 char *manifest_get_url(const VersionEntry *entries, int count, const char *id);
@@ -112,14 +129,19 @@ int  detect_java(char *out, size_t out_size);
 int  detect_java_for_version(int required_major, char *out, size_t out_size);
 int  detect_official_game_dir(char *out, size_t out_size);
 
-int  auth_login_xbox(char *name_out, size_t name_sz,
-                     char *uuid_out, size_t uuid_sz,
-                     char *token_out, size_t token_sz);
+int  auth_device_code_login(AuthResult *out);
+int  auth_restore_or_login(AuthResult *out);
 
 int  tui_run(void);
-void mclot_log(const char *fmt, ...);
+void vt_log(const char *fmt, ...);
 int  tui_is_active(void);
 void tui_tail_game_log(const char *latest_log, const char *jvm_log);
 void tui_stop_tail(void);
+
+#ifndef _WIN32
+int posix_spawn_ex(char *const argv[], const char *work_dir,
+                   const char *log_path, int wait_exit, int priority,
+                   unsigned long *out_pid, int *exit_code);
+#endif
 
 #endif
