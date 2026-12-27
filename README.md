@@ -1,90 +1,42 @@
-# MCLOT
+# VoxelTerm
 
-Minecraft Launcher on Terminal
+**VoxelTerm** (repository: `VoxelLauncherTerm`) is an independent, open-source, terminal-based (TUI) launcher for **Minecraft: Java Edition**, written in C.
 
-一个使用 C 语言编写、运行在终端中的 Minecraft Java Edition 启动器。
+> **Disclaimer:** VoxelTerm is an independent third-party project. It is not affiliated with, endorsed by, or approved by Mojang Studios, Microsoft, or Minecraft. "Minecraft" is a trademark of Mojang Synergies AB.
 
-- BMCLAPI 等多镜像源自动回退
-- SHA1 完整性校验
-- 离线账号 / 自定义 UUID / Microsoft 正版设备码登录
-- 中文 / English 双语界面
-- 配置持久化到 `~/.mclot.conf`
+## Features
 
-本启动器不分发 Minecraft 游戏本体或原版资源文件。
+- Official Microsoft account login via OAuth 2.0 Device Code Flow (public client, no client secret)
+- Minecraft ownership verification through Xbox Live / XSTS and Minecraft Services API
+- Retrieves verified Minecraft profile (UUID and username) and launches the locally installed official Minecraft: Java Edition client
+- BMCLAPI and multiple mirror fallback for official game files
+- SHA1 integrity verification for downloaded files
+- Chinese / English bilingual interface
+- Local configuration persistence
+- Does not redistribute Minecraft game files or original assets
 
-资源与游戏本体均从 Mojang 官方或镜像站按用户请求下载。
+## Authentication & API Usage
 
-请使用自己拥有的 Microsoft / Minecraft 账号登录正版。
+VoxelTerm uses its own Microsoft Entra ID public client application:
 
-公开分发前请遵守 Mojang EULA 与所在地区相关法规。
+- OAuth 2.0 Device Code Flow (`consumers` tenant, personal Microsoft accounts only)
+- Xbox Live / XSTS authentication chain
+- Minecraft Services API: entitlement verification, profile lookup, and session token retrieval
+- No telemetry, no monetization, no collection or redistribution of user tokens
 
-不使用 Mojang / Minecraft 官方标志暗示官方出品。
+## Offline / Local Testing Note
 
-## 目录结构（示例）
+An offline or development mode exists strictly for local testing and offline environments. It does **not** bypass official Minecraft ownership verification and is not intended to access official online-mode servers without a legitimate Microsoft/Minecraft account.
 
-```bash
-.minecraft/
-├── versions/
-│   └── 1.20.1/
-│       └── 1.20.1.jar
-├── libraries/
-├── assets/
-│   ├── indexes/
-│   └── objects/
-├── natives/
-│   └── 1.20.1/
-└── logs/
-    ├── latest.log
-    └── mclot-jvm.log
-```
+## Requirements
 
-## login
-```bash
-:login
+- C compiler (GCC / MinGW-w64)
+- libcurl, cJSON
+- Java (for launching Minecraft)
 
-```
-或
-```bash
-./mclot --login
+## Build
 
-```
-
-## command
-```bash
-:launch 1.20.1
-:install 1.20.1
-:cat recent
-:cat release
-:cat snapshot
-:cat april
-:cat legacy
-:cat all
-:username Steve
-:uuid auto
-:uuid xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-:set max_memory=4096
-:set min_memory=1024
-:set java=C:/Program Files/Zulu/zulu-17/bin/java.exe
-:set game_dir=D:/MC/.minecraft
-:login
-:reload
-:clear
-:menu
-:account
-:launchopts
-:language zh
-:language en
-:w
-:q
-```
-
-## 依赖
+Linux / POSIX:
 
 ```bash
-pacman -S --needed \
-  mingw-w64-ucrt-x86_64-gcc \
-  mingw-w64-ucrt-x86_64-curl \
-  mingw-w64-ucrt-x86_64-cjson \
-  mingw-w64-ucrt-x86_64-pkgconf \
-  make
-```
+make
