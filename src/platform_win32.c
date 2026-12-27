@@ -3,30 +3,142 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <wchar.h>
 
-static void argv_to_cmdline(char *const argv[], char *out, size_t out_size) {
-    out[0] = '\0';
+#ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
+#define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004
+#endif
+
+static UINT  g_old_out_cp = 0;
+static UINT  g_old_in_cp = 0;
+static DWORD g_old_out_mode = 0;
+static DWORD g_old_err_mode = 0;
+static int   g_out_mode_saved = 0;
+static int   g_err_mode_saved = 0;
+
+void win32_init_console(void) {
+    g_old_out_cp = GetConsoleOutputCP();
+    g_old_in_cp = GetConsoleCP();
+
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+
+    HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (hOut && hOut != INVALID_HANDLE_VALUE) {
+        DWORD mode = 0;
+        if (GetConsoleMode(hOut, &mode)) {
+            g_old_out_mode = mode;
+            g_out_mode_saved = 1;
+            mode |= ENABLE_PROCESSED_OUTPUT;
+            mode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+            SetConsoleMode(hOut, mode);
+        }
+    }
+
+    HANDLE hErr = GetStdHandle(STD_ERROR_HANDLE);
+    if (hErr && hErr != INVALID_HANDLE_VALUE) {
+        DWORD mode = 0;
+        if (GetConsoleMode(hErr, &mode)) {
+            g_old_err_mode = mode;
+            g_err_mode_saved = 1;
+            mode |= ENABLE_PROCESSED_OUTPUT;
+            mode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+            SetConsoleMode(hErr, mode);
+        }
+    }
+}
+
+void win32_restore_console(void) {
+    HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (hOut && hOut != INVALID_HANDLE_VALUE && g_out_mode_saved) {
+        SetConsoleMode(hOut, g_old_out_mode);
+    }
+
+    HANDLE hErr = GetStdHandle(STD_ERROR_HANDLE);
+    if (hErr && hErr != INVALID_HANDLE_VALUE && g_err_mode_saved) {
+        SetConsoleMode(hErr, g_old_err_mode);
+    }
+
+    if (g_old_out_cp) SetConsoleOutputCP(g_old_out_cp);
+    if (g_old_in_cp) SetConsoleCP(g_old_in_cp);
+}
+
+static wchar_t *utf8_to_wide(const char *s) {
+    if (!s) return NULL;
+    int len = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+    if (len <= 0) return NULL;
+    wchar_t *w = (wchar_t *)malloc((size_t)len * sizeof(wchar_t));
+    if (!w) return NULL;
+    if (!MultiByteToWideChar(CP_UTF8, 0, s, -1, w, len)) {
+        free(w);
+        return NULL;
+    }
+    return w;
+}
+
+static void append_wide_arg(wchar_t *out, size_t out_cap, size_t *pos, const wchar_t *arg, int first) {
+    size_t len = wcslen(arg);
+    int need_quote = (len == 0);
+    for (size_t i = 0; i < len; i++) {
+        if (arg[i] == L' ' || arg[i] == L'\t' || arg[i] == L'"') {
+            need_quote = 1;
+            break;
+        }
+    }
+
+    if (!first) {
+        if (*pos + 1 < out_cap) out[*pos] = L' ';
+        (*pos)++;
+    }
+
+    if (need_quote) {
+        if (*pos + 1 < out_cap) out[(*pos)++] = L'"';
+        for (size_t i = 0; i < len; i++) {
+            if (arg[i] == L'"') {
+                if (*pos + 2 < out_cap) {
+                    out[(*pos)++] = L'\\';
+                    out[(*pos)++] = L'"';
+                }
+            } else {
+                if (*pos + 1 < out_cap) out[(*pos)++] = arg[i];
+            }
+        }
+        if (*pos + 1 < out_cap) out[(*pos)++] = L'"';
+    } else {
+        for (size_t i = 0; i < len; i++) {
+            if (*pos + 1 < out_cap) out[(*pos)++] = arg[i];
+        }
+    }
+
+    if (*pos < out_cap) out[*pos] = L'\0';
+}
+
+static void argv_to_cmdline_w(char *const argv[], wchar_t *out, size_t out_cap) {
+    out[0] = L'\0';
     size_t pos = 0;
     for (int i = 0; argv[i]; i++) {
-        int need_quote = strchr(argv[i], ' ') != NULL || argv[i][0] == '\0';
-        int n = snprintf(out + pos, out_size - pos,
-                         "%s%s%s%s",
-                         i > 0 ? " " : "",
-                         need_quote ? "\"" : "",
-                         argv[i],
-                         need_quote ? "\"" : "");
-        if (n < 0 || pos + (size_t)n >= out_size) break;
-        pos += n;
+        wchar_t *warg = utf8_to_wide(argv[i]);
+        if (!warg) warg = _wcsdup(L"");
+        if (!warg) break;
+        append_wide_arg(out, out_cap, &pos, warg, i == 0);
+        free(warg);
     }
 }
 
 int win32_spawn_ex(char *const argv[], const char *work_dir,
                    const char *log_path, int wait_exit, int priority,
                    unsigned long *out_pid, int *exit_code) {
-    char cmdline[32768];
-    argv_to_cmdline(argv, cmdline, sizeof(cmdline));
+    wchar_t cmdline[32768];
+    argv_to_cmdline_w(argv, cmdline, sizeof(cmdline) / sizeof(cmdline[0]));
 
-    STARTUPINFOA si;
+    wchar_t *wwork_dir = work_dir ? utf8_to_wide(work_dir) : NULL;
+    wchar_t *wlog_path = log_path ? utf8_to_wide(log_path) : NULL;
+    if (log_path && !wlog_path) {
+        free(wwork_dir);
+        return -1;
+    }
+
+    STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     ZeroMemory(&si, sizeof(si));
     si.cb = sizeof(si);
@@ -36,12 +148,16 @@ int win32_spawn_ex(char *const argv[], const char *work_dir,
     HANDLE hNul = INVALID_HANDLE_VALUE;
     DWORD flags = 0;
 
-    if (log_path) {
-        hLog = CreateFileA(log_path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+    if (wlog_path) {
+        hLog = CreateFileW(wlog_path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                            NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (hLog == INVALID_HANDLE_VALUE) return -1;
+        if (hLog == INVALID_HANDLE_VALUE) {
+            free(wwork_dir);
+            free(wlog_path);
+            return -1;
+        }
 
-        hNul = CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        hNul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                            NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 
         si.dwFlags |= STARTF_USESTDHANDLES;
@@ -51,11 +167,13 @@ int win32_spawn_ex(char *const argv[], const char *work_dir,
         flags |= CREATE_NO_WINDOW;
     }
 
-    BOOL ok = CreateProcessA(NULL, cmdline, NULL, NULL,
-                             log_path ? TRUE : FALSE,
-                             flags, NULL, work_dir, &si, &pi);
+    BOOL ok = CreateProcessW(NULL, cmdline, NULL, NULL,
+                             wlog_path ? TRUE : FALSE,
+                             flags, NULL, wwork_dir, &si, &pi);
     if (hLog != INVALID_HANDLE_VALUE) CloseHandle(hLog);
     if (hNul != INVALID_HANDLE_VALUE) CloseHandle(hNul);
+    free(wwork_dir);
+    free(wlog_path);
     if (!ok) return -1;
 
     DWORD prio = NORMAL_PRIORITY_CLASS;
@@ -101,16 +219,16 @@ static BOOL CALLBACK enum_find_window_proc(HWND hwnd, LPARAM lParam) {
     if (pid != data->pid) return TRUE;
     if (!IsWindowVisible(hwnd)) return TRUE;
 
-    char cls[128] = {0};
-    GetClassNameA(hwnd, cls, sizeof(cls));
-    if (strstr(cls, "SDL_app") || strstr(cls, "GLFW") || strstr(cls, "LWJGL")) {
+    wchar_t cls[128] = {0};
+    GetClassNameW(hwnd, cls, 128);
+    if (wcsstr(cls, L"SDL_app") || wcsstr(cls, L"GLFW") || wcsstr(cls, L"LWJGL")) {
         data->hwnd = hwnd;
         return FALSE;
     }
 
-    char title[256] = {0};
-    GetWindowTextA(hwnd, title, sizeof(title));
-    if (strstr(title, "Minecraft")) {
+    wchar_t title[256] = {0};
+    GetWindowTextW(hwnd, title, 256);
+    if (wcsstr(title, L"Minecraft")) {
         data->hwnd = hwnd;
         return FALSE;
     }
@@ -138,7 +256,11 @@ static DWORD WINAPI window_fix_thread(LPVOID arg) {
 
     if (hwnd && opts->set_title) {
         Sleep(800);
-        SetWindowTextA(hwnd, opts->title);
+        wchar_t *wt = utf8_to_wide(opts->title);
+        if (wt) {
+            SetWindowTextW(hwnd, wt);
+            free(wt);
+        }
     }
 
     free(opts);

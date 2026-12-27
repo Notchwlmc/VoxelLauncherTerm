@@ -7,6 +7,11 @@
 #include <locale.h>
 #include <curl/curl.h>
 
+#ifdef _WIN32
+extern void win32_init_console(void);
+extern void win32_restore_console(void);
+#endif
+
 Config g_config;
 
 static void init_default_config(void) {
@@ -160,7 +165,17 @@ static int run_main(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+    win32_init_console();
+    atexit(win32_restore_console);
+    if (!setlocale(LC_ALL, ".UTF8")) {
+        if (!setlocale(LC_ALL, ".65001")) {
+            setlocale(LC_ALL, "C.UTF-8");
+        }
+    }
+#else
     setlocale(LC_ALL, "");
+#endif
 #ifdef SIGPIPE
     signal(SIGPIPE, SIG_IGN);
 #endif
